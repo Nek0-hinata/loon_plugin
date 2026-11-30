@@ -20,6 +20,7 @@ https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/plugins/Web_NoAds
 
 - 保留正常搜索功能，修正已识别的图片地址，同时阻止广告脚本。
 - 移除已识别的推广脚本、赞助横幅和广告 iframe，保护正常播放器资源。
+- 移除已识别的播放器首击广告事件，保留正常播放、暂停及下载窗口。
 - 每站开关同时控制本插件对本站的请求拦截和正文处理。其他插件、主配置和独立油猴脚本需分别管理。
 - 本插件没有无条件的全局广告域名拒绝，不保证拦截所有动态广告。关闭开关后需重新加载页面；MITM 主机名仍由插件统一声明。
 
@@ -42,6 +43,7 @@ https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/plugins/Rain_Fore
 - `userscripts/`：可选的独立浏览器脚本，其设置独立于 Loon 插件。
 - [安全与维护说明](docs/SECURITY.md)：配置、DNS、证书与资源过滤边界。
 - [图片与资源测试报告](docs/WEB_RESOURCE_TEST_2026-10-19.md)：公开静态页面核对结果及验证限制。
+- [播放器防弹窗验证](docs/MISSAV_PLAYER_2026-11-30.md)：支持范围、合成视频交互检查和更新步骤。
 
 ## 验证与维护
 

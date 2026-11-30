@@ -35,6 +35,7 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
         if (/^(?:www\.)?jable\.tv$/.test(host)) return 'jable';
         if (/^(?:www\.)?xvideos\.com$/.test(host)) return 'xvideos';
         if (/^(?:www\.)?pornhub\.com$/.test(host)) return 'pornhub';
+        if (/^(?:www\.)?missav\.(?:live|ws)$/.test(host)) return 'missav';
         if (PIXIBB_HOST.test(host)) return 'pixibb';
         return null;
     }
@@ -47,6 +48,8 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
 
     function domainsFor(site) {
         if (site === 'fourkhd') return ['pemsrv.com', 'magsrv.com', 'pfec.uuss.uk', 'online.ssuu.uk'];
+        if (site === 'missav') return ['tsyndicate.com', 'twinrdengine.com', 'diffusedpassionquaking.com',
+            'myavlive.com', 'greentrafsa.com', 'mayzaent.com', 'mavrtracktor.com', 'rallytrck.website', 'snaptrckr.fun'];
         return site === 'pixibb' ? ['happylength.com', 'ad.a-ads.com'] : SHARED_AD_DOMAINS;
     }
 
@@ -66,6 +69,7 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
     function blockedRequest(url, site) {
         if (site === 'fourkhd') return /^\/(?:(?:interstitial|worker|scss)\.js|js\/a1000d\.js)$/.test(url.path);
         if (site === 'pixibb') return isPromotion(url);
+        if (site === 'missav') return /^\/pop\/?$/.test(url.path);
         return site === 'pornhub' && /^\/_xa\/ads(?:_batch)?$/.test(url.path);
     }
 
@@ -165,6 +169,28 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
         return /^\s*const\s+s\s*=\s*document\.createElement\(\s*(['"])script\1\s*\)\s*;\s*s\.src\s*=\s*location\.hostname\.endsWith\(\s*(['"])\.4khd\.com\2\s*\)\s*\?\s*(['"])\/worker\.js\3\s*:\s*(['"])\/scss\.js\4\s*;\s*s\.async\s*=\s*true\s*;\s*document\.head\.appendChild\(\s*s\s*\)\s*;?\s*$/.test(script);
     }
 
+    function missavPlayerAttributes(tag, name) {
+        if (name !== 'div') return tag;
+        const classes = decodeAttribute((attribute(tag, 'class') || {}).value || '').split(/\s+/);
+        if (!classes.includes('aspect-w-16') || !classes.includes('aspect-h-9')) return tag;
+        // Remove complete, standalone ad event attributes. Keep x-data, layout and playback handlers.
+        for (const name of ['@click', '@keyup.space.window', 'x-on:click', 'x-on:keyup.space.window']) {
+            const attr = attribute(tag, name);
+            if (attr && /^\s*pop\s*\(\s*\)\s*;?\s*$/.test(decodeAttribute(attr.value))) {
+                tag = tag.slice(0, attr.start) + tag.slice(attr.end);
+            }
+        }
+        return tag;
+    }
+
+    function isMissavAdScript(script) {
+        if (/\b(?:Plyr|Hls|Alpine|initClip|updateHash)\b|\bplayer\s*[.=(]/.test(script)) return false;
+        const defines = /\b(?:let|const|var)\s+htmlAds\s*=\s*\[/.test(script) &&
+            /\bhtmlAdIndexes\b/.test(script) && /document\.createElement|\bStripchatSpot\b/.test(script);
+        const runs = /\bhtmlAds\s*\[\s*htmlAdIndexes\s*\[\s*0\s*\]\s*\]\s*\(/.test(script);
+        return defines || runs;
+    }
+
     // A single pass over response text. Never scan live DOM mutations; skip comments and raw text.
     function cleanDocument(html, site, page) {
         let cursor = 0, output = '';
@@ -201,13 +227,15 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
                 const remove = ((name === 'script' || name === 'iframe') && blockedResource(resource, site)) ||
                     (name === 'script' && site === 'fourkhd' &&
                         (src ? resource && resource.host === page.host && blockedRequest(resource, site) : isFourKBootstrap(inner))) ||
-                    (name === 'script' && !src && site === 'pixibb' && isPixibbAdScript(inner));
+                    (name === 'script' && !src && site === 'pixibb' && isPixibbAdScript(inner)) ||
+                    (name === 'script' && !src && site === 'missav' && isMissavAdScript(inner));
                 if (!remove) output += html.slice(start, close.lastIndex);
                 cursor = close.lastIndex;
                 continue;
             }
             if ((name === 'img' || name === 'embed') && blockedResource(resource, site)) continue;
             if (site === 'fourkhd') tag = fourKImageAttributes(tag, name);
+            if (site === 'missav') tag = missavPlayerAttributes(tag, name);
             if (site === 'pornhub' && /(^|\s)js-popUnder(?=\s|$)/.test((attribute(tag, 'class') || {}).value || '')) {
                 tag = classValue(tag, value => value.replace(/(^|\s)js-popUnder(?=\s|$)/g, '$1js-noPopUnder'));
             }
@@ -224,14 +252,16 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
     }
 
     // Executed inside the enabled page, so shared ad domains never become global Loon rules.
-    function popupGuard(domains, pixibb) {
+    function popupGuard(domains, pixibb, missav) {
         const blocked = value => {
             try {
                 const url = new URL(String(value), location.href);
                 const host = url.hostname.toLowerCase().replace(/\.$/, '');
                 return domains.some(domain => host === domain || host.endsWith('.' + domain)) ||
                     (pixibb && /^(?:hub|sexy|cosplay)\.pixibb\.com$/.test(host) &&
-                        /^\/promotion\/(?:sexy-cosplay|sexy-girls)\/?$/.test(url.pathname));
+                        /^\/promotion\/(?:sexy-cosplay|sexy-girls)\/?$/.test(url.pathname)) ||
+                    (missav && /^(?:www\.)?missav\.(?:live|ws)$/.test(host) &&
+                        /^\/pop\/?$/.test(url.pathname) && url.searchParams.has('url'));
             } catch (_) { return false; }
         };
         const nativeOpen = window.open;
@@ -239,7 +269,7 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
             if (blocked(url)) return null;
             return nativeOpen.apply(this, arguments);
         };
-        if (pixibb) {
+        if (pixibb || missav) {
             const stopPromotion = event => {
                 const target = event.target && (event.target.closest ? event.target : event.target.parentElement);
                 const link = target && target.closest && target.closest('a[href]');
@@ -312,8 +342,9 @@ const FOUR_K_SCRIPT = "((A,O)=>{const/**/isAdWorker=w=>{try{const/**/u=new/**/UR
         if (site === 'fourkhd') return '<script data-cfasync="false">' + FOUR_K_SCRIPT +
             '(' + fourKSearch.toString() + ')(' + fourKSearchURL.toString() + ');</script>';
         const css = site === 'pixibb' ? '.loon-web-noads-promotion{display:none!important}' : CSS[site];
-        const guard = '(' + popupGuard.toString() + ')(' + JSON.stringify(domainsFor(site)) + ',' + (site === 'pixibb') + ');';
-        return '<style>' + css + '</style><script data-cfasync="false">' + guard + '</script>';
+        const guard = '(' + popupGuard.toString() + ')(' + JSON.stringify(domainsFor(site)) + ',' +
+            (site === 'pixibb') + ',' + (site === 'missav') + ');';
+        return (css ? '<style>' + css + '</style>' : '') + '<script data-cfasync="false">' + guard + '</script>';
     }
 
     function handle(request, response, options) {
