@@ -58,7 +58,7 @@ function run4khd({ registrations = [], controller = null, cacheStore } = {}) {
 }
 
 test('every script uses a declared site switch and the public main-branch script', () => {
-    assert.equal(Object.keys(defaults).length, 5);
+    assert.equal(Object.keys(defaults).length, 6);
     assert.doesNotMatch(plugin, /\[Rule\]|\[Rewrite\]/);
     for (const rule of rules) {
         assert.ok(Object.hasOwn(defaults, rule.option));
@@ -248,23 +248,107 @@ test('4KHD image repair is restricted to actual image attributes and the identif
     }
 });
 
-test('MissAV remains outside this plugin and its player layout attributes are never rewritten', () => {
-    // The old whitespace-consuming pop() replacement corrupted this real player wrapper.
+test('MissAV removes standalone player popup attributes without corrupting layout or media', () => {
+    // Regression for the old whitespace-consuming pop() replacement on this player wrapper.
     const wrapper = '<div\n  @click="pop()"\n  @keyup.space.window="pop()"\n  class="aspect-w-16 aspect-h-9"\n>' +
         '<video controls></video></div>';
     const body = '<html><head><link rel="stylesheet" href="/build/assets/app.css">' +
         '<script src="/build/assets/app.js"></script></head><body>' + wrapper + '</body></html>';
     const response = { body, status: 200, headers: { 'Content-Type': 'text/html' } };
-    for (const host of ['missav.live', 'www.missav.live']) {
-        for (const resource of ['/', '/detail', '/build/assets/app.css', '/build/assets/app.js', '/fonts/site.woff2']) {
+    for (const host of ['missav.live', 'www.missav.live', 'missav.ws', 'www.missav.ws']) {
+        for (const resource of ['/', '/detail', '/dm13/cn/example']) {
             const url = 'https://' + host + resource;
             assert.deepEqual(stage(url, null), {}, url);
+            const cleaned = rewrite(url, body);
+            assert.ok(cleaned.endsWith('<body><div\n  class="aspect-w-16 aspect-h-9"\n><video controls></video></div></body></html>'), url);
+            assert.ok(cleaned.includes('<link rel="stylesheet" href="/build/assets/app.css"><script src="/build/assets/app.js"></script>'));
+            assert.equal(rewrite(url, body, { missav: false }), body, url);
+            assert.deepEqual(handle({ url }, response, { missav: false }), {}, url);
+        }
+        for (const resource of ['/build/assets/app.css', '/build/assets/app.js', '/fonts/site.woff2',
+            '/api/player', '/cdn-cgi/challenge-platform/test', '/stream/video.m3u8', '/stream/clip.mp4', '/subtitles/cn.vtt']) {
+            const url = 'https://' + host + resource;
             assert.deepEqual(stage(url, response), {}, url);
-            assert.deepEqual(handle({ url }, response, defaults), {}, url);
-            assert.equal(rewrite(url, body), body, url);
         }
     }
-    assert.doesNotMatch(plugin.split('[Mitm]')[1], /missav/i);
+    for (const host of ['missav.ai', 'missav123.com', 'missav.ws.example.org', 'example.org']) {
+        assert.equal(rewrite('https://' + host + '/', body), body, host);
+    }
+});
+
+test('MissAV changes only exact ad handlers on the identified aspect-ratio wrapper', () => {
+    const removed = '<DIV DATA-TEST="keep" CLASS=\'aspect-h-9 aspect-w-16 extra\' ' +
+        'x-on:click=\' pop ( ) ; \' x-on:keyup.space.window="p&#111;p()">';
+    const normal = '<div class="aspect-w-16 aspect-h-9" @click="player.play(); pop()" @keyup.space.window="togglePlay()" ' +
+        'x-data="{ pop() { window.open(url); }, initClip() { player.play() } }">' +
+        '<video controls playsinline poster="https://fourhoi.com/cover.jpg" src="https://surrit.com/video.m3u8"></video></div>' +
+        '<button @click="pop()">ordinary</button><div class="aspect-w-16" @click="pop()"></div>' +
+        '<div class="aspect-w-16 aspect-h-9" @click.once="pop()"></div>' +
+        '<!-- <div class="aspect-w-16 aspect-h-9" @click="pop()"> --><script>const sample=\'@click="pop()"\';</script>';
+    const body = '<html><head></head><body>' + removed + '</DIV>' + normal + '</body></html>';
+    const cleaned = rewrite('https://missav.ws/detail', body);
+    assert.ok(cleaned.endsWith('<body><DIV DATA-TEST="keep" CLASS=\'aspect-h-9 aspect-w-16 extra\'></DIV>' + normal + '</body></html>'));
+    assert.ok(rewrite('https://www.4khd.com/', body).endsWith('<body>' + removed + '</DIV>' + normal + '</body></html>'));
+    const incomplete = '<html><head></head><body><div class="aspect-w-16 aspect-h-9" @click="pop()"';
+    assert.equal(rewrite('https://missav.ws/detail', incomplete), incomplete);
+    assert.deepEqual(stage('https://missav.ws/', { ...{ body }, status: 403, headers: { 'Content-Type': 'text/html' } }), {});
+});
+
+test('MissAV drops isolated htmlAds and known ad resources while preserving application code', () => {
+    const ad = '<script>let htmlAds=[];let htmlAdIndexes=[];htmlAds.push(()=>document.createElement("iframe"));</script>' +
+        '<script>if(htmlAds[htmlAdIndexes[0]]){htmlAds[htmlAdIndexes[0]]()}</script>' +
+        '<script src="//cdn.tsyndicate.com/sdk/v1/ms.js"></script><iframe src="https://go.mayzaent.com/smartpop/id"></iframe>';
+    const keep = '<script>let htmlAds=[];let htmlAdIndexes=[];document.createElement("div");new Plyr(video);</script>' +
+        '<script>const sample="htmlAds";player.play();</script><script src="/build/assets/app.js"></script>' +
+        '<script src="https://cdnjs.cloudflare.com/ajax/libs/plyr/3.6.8/plyr.min.js"></script>' +
+        '<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.4.14/hls.min.js"></script>' +
+        '<img src="https://fourhoi.com/cover.jpg"><iframe src="https://example.org/player"></iframe>' +
+        '<iframe src="https://myavlive.com.example.org/help"></iframe>';
+    const body = '<html><head></head><body>' + ad + keep + '</body></html>';
+    assert.ok(rewrite('https://missav.live/detail', body).endsWith('<body>' + keep + '</body></html>'));
+    assert.equal(rewrite('https://missav.live/detail', body, { missav: false }), body);
+    for (const url of ['https://surrit.com/video.m3u8', 'https://nineyu.com/cover.jpg', 'https://fourhoi.com/cover.jpg',
+        'https://cdnjs.cloudflare.com/ajax/libs/plyr/3.6.8/plyr.min.js', 'https://tsyndicate.com/api/ad']) {
+        assert.deepEqual(stage(url, null), {}, url);
+    }
+});
+
+test('MissAV popup request protection is limited to the two enabled hosts and the ad bridge', () => {
+    for (const host of ['missav.live', 'www.missav.live', 'missav.ws', 'www.missav.ws']) {
+        const url = 'https://' + host + '/pop?zone=1&url=https%3A%2F%2Ftsyndicate.com%2Fad';
+        assert.equal(stage(url, null).response.body, '');
+        assert.deepEqual(stage(url, null, { missav: false }), {});
+        for (const path of ['/pop?help=1', '/download?url=https://example.org/', '/login', '/pop-help?url=example']) {
+            assert.deepEqual(stage('https://' + host + path, null), {}, host + path);
+        }
+    }
+    assert.deepEqual(stage('https://missav.ws.example.org/pop?url=ad', null), {});
+});
+
+test('MissAV popup guards preserve normal windows, downloads and playback clicks', () => {
+    const html = rewrite('https://missav.ws/detail', '<html><head></head><body></body></html>');
+    const code = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)[1];
+    const calls = [], listeners = {};
+    const window = { open(...args) { calls.push({ target: this, args }); return 'normal-window'; } };
+    vm.runInNewContext(code, { URL, window, location: { href: 'https://missav.ws/detail' },
+        document: { addEventListener(type, callback) { listeners[type] = callback; } } });
+    for (const url of ['/pop?url=https%3A%2F%2Ftsyndicate.com%2Fad', 'https://missav.live/pop?url=ad',
+        'https://ad.twinrdengine.com/adraw', 'https://go.myavlive.com/easy']) assert.equal(window.open(url), null, url);
+    for (const url of ['/download', '/login', 'https://example.org/download', 'about:blank',
+        'https://myavlive.com.example.org/', '/pop?help=1']) {
+        assert.equal(window.open(url, '_blank', 'width=600'), 'normal-window', url);
+        assert.deepEqual(calls.at(-1), { target: window, args: [url, '_blank', 'width=600'] });
+    }
+    function click(href) {
+        let prevented = false;
+        listeners.click({ target: { closest: () => href ? { href } : null },
+            preventDefault() { prevented = true; }, stopImmediatePropagation() {} });
+        return prevented;
+    }
+    assert.equal(click('/pop?url=ad'), true);
+    assert.equal(click('/download'), false);
+    assert.equal(click(null), false, 'ordinary video click must reach the player');
+    assert.doesNotMatch(code, /MutationObserver|querySelectorAll|document\.cookie|localStorage|sessionStorage/);
 });
 
 test('4KHD removes only the audited ad worker and waits for cache cleanup before reload', async () => {
@@ -404,15 +488,15 @@ test('PixiBB removes the identified A-Ads frame only on enabled PixiBB pages', (
     assert.deepEqual(stage('https://ad.a-ads.com/2426655/?size=320x50', null), {});
 });
 
-test('all 32 switch combinations independently control page rewriting and request blocking', () => {
+test('all 64 switch combinations independently control page rewriting and request blocking', () => {
     const pages = { fourkhd: 'https://4khd.com/', jable: 'https://jable.tv/', xvideos: 'https://www.xvideos.com/',
-        pornhub: 'https://www.pornhub.com/', pixibb: 'https://cosplay.pixibb.com/example/videos/' };
+        pornhub: 'https://www.pornhub.com/', pixibb: 'https://cosplay.pixibb.com/example/videos/', missav: 'https://missav.ws/detail' };
     const requests = { fourkhd: 'https://4khd.com/interstitial.js?v=1',
         pornhub: 'https://www.pornhub.com/_xa/ads_batch?test=1',
-        pixibb: 'https://cosplay.pixibb.com/promotion/sexy-cosplay/?test=1' };
+        pixibb: 'https://cosplay.pixibb.com/promotion/sexy-cosplay/?test=1', missav: 'https://missav.ws/pop?url=ad' };
     const body = '<html><head></head><body>Original</body></html>';
     const names = Object.keys(pages);
-    for (let mask = 0; mask < 32; mask++) {
+    for (let mask = 0; mask < 64; mask++) {
         const options = Object.fromEntries(names.map((name, i) => [name, Boolean(mask & (1 << i))]));
         for (const name of names) {
             assert.equal(rewrite(pages[name], body, options) !== body, options[name], mask + ':' + name);

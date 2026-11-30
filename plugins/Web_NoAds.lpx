@@ -1,10 +1,10 @@
 #!name=网页去广告合集
-#!desc=五站独立开关；包含4KHD搜索与翻页修复、新Worker拦截、图片修复及PixiBB推广拦截。脚本通过远程HTTPS地址获取，无需另行导入本地JS。更新或修改开关后重新加载网页。
+#!desc=六站独立开关；新增MissAV播放器点击防广告弹窗，保留4KHD搜索、图片修复及PixiBB推广拦截。脚本通过远程HTTPS地址获取，无需另行导入本地JS。更新或修改开关后重新加载网页。
 #!author=Codex
 #!system=iOS,iPadOS,macOS
 #!loon_version=3.5.0
 #!tag=去广告,网页净化,防跳转
-#!date=2026-11-22
+#!date=2026-11-30
 
 [Argument]
 fourkhd = switch,true,tag=4KHD,desc=开启去广告与防推广跳转
@@ -12,6 +12,7 @@ jable = switch,true,tag=Jable,desc=开启去广告与防推广跳转
 xvideos = switch,true,tag=XVideos,desc=开启去广告与防推广跳转
 pornhub = switch,true,tag=Pornhub,desc=开启去广告与防推广跳转
 pixibb = switch,true,tag=PixiBB,desc=开启去广告与防推广跳转
+missav = switch,true,tag=MissAV,desc=播放器点击防广告弹窗（live与ws）；保留正常播放、下载和登录
 
 [Script]
 # 关闭站点时同时停止该站点的请求拦截与正文处理。无全局域名 REJECT。
@@ -25,5 +26,8 @@ http-response ^https?:\/\/(?:www\.)?pornhub\.com/(?!(?:wp-json|wp-admin)/)(?![^?
 http-request ^https?:\/\/(?:hub|sexy|cosplay)\.pixibb\.com/promotion/(?:sexy-cosplay|sexy-girls)/?(?:\?.*)?$ script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/Web_NoAds.js, timeout=10, enable={pixibb}, argument=[{pixibb}], tag=PixiBB广告请求
 http-response ^https?:\/\/(?:hub|sexy|cosplay)\.pixibb\.com/(?!(?:wp-json|wp-admin)/)(?![^?#]*\.(?:js|css|jpe?g|png|webp|avif|gif|svg|ico|woff2?|ttf|mp4|m3u8|ts|m4s)(?:[?#]|$)).* script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/Web_NoAds.js, timeout=10, enable={pixibb}, argument=[{pixibb}], requires-body=true, tag=PixiBB网页净化
 
+http-request ^https?:\/\/(?:www\.)?missav\.(?:live|ws)/pop/?\?(?:[^&#]*&)*url=[^#]*(?:#.*)?$ script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/Web_NoAds.js, timeout=10, enable={missav}, argument=[{missav}], tag=MissAV广告跳转
+http-response ^https?:\/\/(?:www\.)?missav\.(?:live|ws)/(?!(?:api|build|storage|cdn-cgi)/)(?![^?#]*\.(?:js|css|jpe?g|png|webp|avif|gif|svg|ico|woff2?|ttf|mp4|m3u8|mpd|ts|m4s|vtt|srt|wasm)(?:[?#]|$)).* script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/Web_NoAds.js, timeout=10, enable={missav}, argument=[{missav}], requires-body=true, tag=MissAV播放器防弹窗
+
 [Mitm]
-hostname = 4khd.com,www.4khd.com,jable.tv,www.jable.tv,xvideos.com,www.xvideos.com,pornhub.com,www.pornhub.com,hub.pixibb.com,sexy.pixibb.com,cosplay.pixibb.com
+hostname = 4khd.com,www.4khd.com,jable.tv,www.jable.tv,xvideos.com,www.xvideos.com,pornhub.com,www.pornhub.com,hub.pixibb.com,sexy.pixibb.com,cosplay.pixibb.com,missav.live,www.missav.live,missav.ws,www.missav.ws
