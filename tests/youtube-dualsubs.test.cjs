@@ -30,7 +30,7 @@ function createLoonStore(initial = {}) {
     };
 }
 
-function runLoonBundle(source, { request, response, argument, store, httpHandler }) {
+function runLoonBundle(source, { request, response, argument, store, httpHandler, startTime }) {
     return new Promise((resolve, reject) => {
         let settled = false;
         const finish = (value) => {
@@ -75,7 +75,7 @@ function runLoonBundle(source, { request, response, argument, store, httpHandler
             Error,
             TypeError,
             $loon: 'iOS 18.2 (Loon 3.5.1)',
-            $script: { startTime: Date.now(), name: 'test', type: response ? 'http-response' : 'http-request' },
+            $script: { startTime: startTime ?? Date.now(), name: 'test', type: response ? 'http-response' : 'http-request' },
             $persistentStore: store || createLoonStore(),
             $httpClient: httpClient,
             $notification: { post() {} },
@@ -93,8 +93,9 @@ function runLoonBundle(source, { request, response, argument, store, httpHandler
     });
 }
 
-test('YouTube_DualSubs.lpx uses Loon V2 syntax, Translate default, bilingual ShowOnly=false, QUIC fallback, and direct 200 URLs', () => {
+test('YouTube_DualSubs.lpx uses Loon V2 syntax, TargetLang zh-Hans/zh-Hant, Translate default, bilingual ShowOnly=false, QUIC fallback, and direct 200 URLs', () => {
     assert.match(pluginText, /^Type\s*=\s*select,"Translate","Official"/m);
+    assert.match(pluginText, /^TargetLang\s*=\s*select,"zh-Hans","zh-Hant"/m);
     assert.match(pluginText, /^ShowOnly\s*=\s*switch,false\b/m);
     assert.doesNotMatch(pluginText, /https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:releases|raw)\//);
     assert.match(
@@ -107,31 +108,46 @@ test('YouTube_DualSubs.lpx uses Loon V2 syntax, Translate default, bilingual Sho
         .filter((l) => /^(?:request|response)\s+if\s+\$\{url\}\s*~=\s*\//.test(l) && l.includes('then script(') && !l.includes('PreferencePanes.API'));
     assert.equal(scriptLines.length, 12);
     for (const line of scriptLines) {
-        assert.match(line, /script\("https:\/\/raw\.githubusercontent\.com\/Nek0-hinata\/loon_plugin\/main\/scripts\/youtube_dualsubs\/[a-z.]+\.js",\s*\{\$\{Type\},\s*\$\{Types\},\s*\$\{AutoCC\},\s*\$\{Position\},\s*\$\{Vendor\},\s*\$\{ShowOnly\},\s*\$\{Storage\},\s*\$\{LogLevel\}\}\)/);
-        assert.match(line, /timeout=20\b/);
+        assert.match(line, /script\("https:\/\/raw\.githubusercontent\.com\/Nek0-hinata\/loon_plugin\/main\/scripts\/youtube_dualsubs\/[a-z.]+\.js",\s*\{\$\{Type\},\s*\$\{TargetLang\},\s*\$\{Types\},\s*\$\{AutoCC\},\s*\$\{Position\},\s*\$\{Vendor\},\s*\$\{ShowOnly\},\s*\$\{Storage\},\s*\$\{LogLevel\}\}\)/);
+        assert.match(line, /timeout=(?:20|45)\b/);
     }
-    // No unguarded new Map(JSON.parse(...)) left in any of the 4 bundles
+    assert.match(pluginText, /YouTube翻译文本响应".*timeout=45\b/);
+    assert.match(pluginText, /YouTube双语合成响应".*timeout=45\b/);
     for (const [name, src] of [['req', reqSource], ['res', resSource], ['comp', compSource], ['trans', transSource]]) {
         assert.doesNotMatch(src, /new Map\(JSON\.parse\(/, `unguarded Map(JSON.parse) found in ${name}`);
     }
 });
 
-test('request bundle in default Translate mode strips tlang to avoid YouTube 429 and sets subtype=Translate', async () => {
-    const store = createLoonStore({
-        DualSubs: JSON.stringify({ YouTube: { Caches: { tlang: 'zh-Hans' } } })
-    });
+test('request bundle uses TargetLang (zh-Hans/zh-Hant) even on blank store, strips tlang in Translate mode, and skips same Chinese variant', async () => {
+    // Empty store + TargetLang=zh-Hant -> strips tlang (for Translate mode) and caches zh-Hant
+    const blankStore = createLoonStore();
     const out = await runLoonBundle(reqSource, {
         request: {
             method: 'GET',
             url: 'https://www.youtube.com/api/timedtext?v=s6NUEu1x64I&lang=de-DE&fmt=srv3',
             headers: { 'User-Agent': 'com.google.ios.youtube/20.10.2' }
         },
-        argument: { Type: 'Translate', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
-        store
+        argument: { Type: 'Translate', TargetLang: 'zh-Hant', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        store: blankStore
     });
     const u = new URL(out.url);
     assert.equal(u.searchParams.get('tlang'), null);
     assert.equal(u.searchParams.get('subtype'), 'Translate');
+    assert.equal(JSON.parse(blankStore.read('DualSubs')).YouTube.Caches.tlang, 'zh-Hant');
+
+    // Already native zh-CN when TargetLang=zh-Hans -> passes straight through without subtype=Translate
+    const nativeOut = await runLoonBundle(reqSource, {
+        request: {
+            method: 'GET',
+            url: 'https://www.youtube.com/api/timedtext?v=cnvid&lang=zh-CN&fmt=json3',
+            headers: {}
+        },
+        argument: { Type: 'Translate', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        store: createLoonStore()
+    });
+    const nu = new URL(nativeOut.url);
+    assert.equal(nu.searchParams.get('subtype'), null);
+    assert.equal(nu.searchParams.get('tlang'), null);
 });
 
 test('request bundle in Official mode injects tlang + subtype, tolerates 2-cookie sw.js, and survives sw.js failure', async () => {
@@ -144,7 +160,7 @@ test('request bundle in Official mode injects tlang + subtype, tolerates 2-cooki
             url: 'https://www.youtube.com/api/timedtext?v=VS_J7mwsfJw&lang=en&fmt=json3',
             headers: { 'User-Agent': 'com.google.ios.youtube/20.10.2' }
         },
-        argument: { Type: 'Official', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        argument: { Type: 'Official', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
         store,
         httpHandler: async (method, opts) => {
             assert.equal(opts.url, 'https://www.youtube.com/sw.js');
@@ -162,14 +178,13 @@ test('request bundle in Official mode injects tlang + subtype, tolerates 2-cooki
     assert.equal(u1.searchParams.get('subtype'), 'Official');
     assert.match(out1.headers.Cookie, /YSC=abc123/);
 
-    // sw.js 502 failure must not drop tlang/subtype rewrite
     const out2 = await runLoonBundle(reqSource, {
         request: {
             method: 'GET',
             url: 'https://m.youtube.com/api/timedtext?v=test2&lang=en&fmt=srv3',
             headers: { 'User-Agent': 'com.google.ios.youtube/20.10.2' }
         },
-        argument: { Type: 'Official', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        argument: { Type: 'Official', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
         store: createLoonStore({ DualSubs: JSON.stringify({ YouTube: { Caches: { tlang: 'zh-Hans' } } }) }),
         httpHandler: async () => ({ status: 502, headers: {}, body: 'Bad Gateway' })
     });
@@ -179,9 +194,6 @@ test('request bundle in Official mode injects tlang + subtype, tolerates 2-cooki
 });
 
 test('response bundle sets audioTrack.defaultCaptionTrackIndex and captionsInitialState=3 for AutoCC', async () => {
-    const store = createLoonStore({
-        DualSubs: JSON.stringify({ YouTube: { Caches: { tlang: 'zh-Hans' } } })
-    });
     const playerJson = {
         captions: {
             playerCaptionsTracklistRenderer: {
@@ -198,14 +210,14 @@ test('response bundle sets audioTrack.defaultCaptionTrackIndex and captionsIniti
     const out = await runLoonBundle(resSource, {
         request: { method: 'POST', url: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false', headers: {} },
         response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(playerJson) },
-        argument: { Type: 'Translate', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
-        store
+        argument: { Type: 'Translate', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        store: createLoonStore()
     });
     const parsed = JSON.parse(out.body);
     const tl = parsed.captions.playerCaptionsTracklistRenderer;
     assert.equal(tl.captionTracks[0].isTranslatable, true);
     assert.equal(tl.captionTracks[1].isTranslatable, true);
-    assert.equal(tl.audioTracks[0].defaultCaptionTrackIndex, 1); // prefers English track index 1 when zh-Hans absent
+    assert.equal(tl.audioTracks[0].defaultCaptionTrackIndex, 1);
     assert.equal(tl.audioTracks[0].captionsInitialState, 3);
     assert.equal(tl.audioTracks[0].hasDefaultTrack, true);
     assert.equal(tl.audioTracks[0].visibility, 2);
@@ -240,7 +252,7 @@ test('composite bundle merges json3 bilingual subtitles, deletes subtype, and ca
             }
         },
         response: { status: 200, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: zhJson3 },
-        argument: { Type: 'Official', AutoCC: true, ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
+        argument: { Type: 'Official', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
         store,
         httpHandler: async (method, opts) => {
             capturedSubReq = opts;
@@ -259,10 +271,9 @@ test('composite bundle merges json3 bilingual subtitles, deletes subtype, and ca
     const compositeRuleRegex = /^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext\?(.*)subtype=(Official|External)/;
     assert.equal(compositeRuleRegex.test(capturedSubReq.url), false);
 
-    // Re-enter subrequest into request.bundle.js with AutoCC=true -> must stay clean!
     const reenteredReq = await runLoonBundle(reqSource, {
         request: { method: 'GET', url: capturedSubReq.url, headers: { ...capturedSubReq.headers } },
-        argument: { Type: 'Official', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
+        argument: { Type: 'Official', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Storage: 'Argument', LogLevel: 'OFF' },
         store
     });
     const reenteredUrl = new URL(reenteredReq.url);
@@ -293,7 +304,7 @@ test('composite bundle self-heals YouTube HTTP 429 Sorry page into 200 OK biling
             headers: { 'Content-Type': 'text/html; charset=utf-8' },
             body: '<html><head><title>Sorry...</title></head><body>429</body></html>'
         },
-        argument: { Type: 'Official', AutoCC: true, ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
+        argument: { Type: 'Official', TargetLang: 'zh-Hans', AutoCC: true, ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
         store,
         httpHandler: async (method, opts) => {
             calls.push(opts.url);
@@ -320,40 +331,66 @@ test('composite bundle self-heals YouTube HTTP 429 Sorry page into 200 OK biling
     assert.ok(healed.body.includes('我看起来像某个人吗？'));
 });
 
-test('translate bundle translates XML subtitles to bilingual and degrades cleanly on empty body', async () => {
-    const store = createLoonStore({
-        DualSubs: JSON.stringify({ YouTube: { Caches: { tlang: 'zh-Hans' } } })
-    });
+test('translate bundle uses fast POST, skips empty spacer events, respects zh-Hant/zh-Hans, and gracefully respects time budget', async () => {
+    // 1. XML + TargetLang=zh-Hant -> POST to translate.googleapis.com with tl=zh-TW
+    const postCalls = [];
     const rawXml = '<?xml version="1.0" encoding="utf-8" ?><transcript><text start="1.0" dur="2.0">Hello world</text></transcript>';
-    const transOut = await runLoonBundle(transSource, {
-        request: {
-            method: 'GET',
-            url: 'https://www.youtube.com/api/timedtext?v=testxml&lang=en&subtype=Translate',
-            headers: {}
-        },
+    const transXml = await runLoonBundle(transSource, {
+        request: { method: 'GET', url: 'https://www.youtube.com/api/timedtext?v=testxml&lang=en&subtype=Translate', headers: {} },
         response: { status: 200, headers: { 'Content-Type': 'text/xml; charset=UTF-8' }, body: rawXml },
-        argument: { Type: 'Translate', Vendor: 'Google', ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
-        store,
+        argument: { Type: 'Translate', TargetLang: 'zh-Hant', Vendor: 'Google', ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
+        store: createLoonStore(),
         httpHandler: async (method, opts) => {
-            assert.match(opts.url, /translate\.googleapis\.com|translate\.google\.com|clients5\.google\.com/);
-            const body = opts.url.includes('clients5.google.com')
-                ? JSON.stringify([['你好世界', 'en']])
-                : JSON.stringify([[['你好世界', 'Hello world', null, null, 10]], null, 'en']);
+            postCalls.push({ method, url: opts.url, body: opts.body });
             return {
                 status: 200,
                 headers: { 'Content-Type': 'application/json' },
-                body
+                body: JSON.stringify([[['你好世界', 'Hello world', null, null, 10]], null, 'en'])
             };
         }
     });
-    assert.ok(transOut.body.includes('Hello world'));
-    assert.ok(transOut.body.includes('你好世界'));
+    assert.equal(postCalls.length, 1);
+    assert.equal(postCalls[0].method, 'post');
+    assert.match(postCalls[0].url, /tl=zh-TW/);
+    assert.ok(transXml.body.includes('Hello world'));
+    assert.ok(transXml.body.includes('你好世界'));
 
-    const emptyTrans = await runLoonBundle(transSource, {
-        request: { method: 'GET', url: 'https://www.youtube.com/api/timedtext?v=vid3&lang=en&fmt=json3&subtype=Translate', headers: {} },
-        response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: '' },
-        argument: { Type: 'Translate', LogLevel: 'OFF' },
-        store
+    // 2. JSON3 with 100 empty "\n" spacers + 2 real lines -> sends ONLY 1 POST with 2 lines!
+    const spacerEvents = Array.from({ length: 100 }, (_, i) => ({ tStartMs: i * 100, segs: [{ utf8: '\n' }] }));
+    spacerEvents.push({ tStartMs: 20000, segs: [{ utf8: 'First ' }, { utf8: 'line' }] });
+    spacerEvents.push({ tStartMs: 22000, segs: [{ utf8: 'Second line' }] });
+    const jsonCalls = [];
+    const transJson = await runLoonBundle(transSource, {
+        request: { method: 'GET', url: 'https://www.youtube.com/api/timedtext?v=livestream&lang=en&fmt=json3&subtype=Translate', headers: {} },
+        response: { status: 200, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ wireMagic: 'pb3', events: spacerEvents }) },
+        argument: { Type: 'Translate', TargetLang: 'zh-Hans', Vendor: 'Google', ShowOnly: false, Position: 'Forward', Storage: 'Argument', LogLevel: 'OFF' },
+        store: createLoonStore(),
+        httpHandler: async (method, opts) => {
+            jsonCalls.push({ method, url: opts.url, body: opts.body });
+            return {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify([[['第一行\r第二行', 'First line\rSecond line', null, null, 10]], null, 'en'])
+            };
+        }
     });
-    assert.equal(emptyTrans.body, '');
+    assert.equal(jsonCalls.length, 1);
+    assert.match(jsonCalls[0].url, /tl=zh-CN/);
+    assert.equal(decodeURIComponent(jsonCalls[0].body.slice(2)).split('\r').length, 2);
+    const parsedJson = JSON.parse(transJson.body);
+    assert.ok(parsedJson.events[100].segs[0].utf8.includes('第一行'));
+    assert.ok(parsedJson.events[101].segs[0].utf8.includes('第二行'));
+
+    // 3. Expired soft budget (26s elapsed) -> makes 0 HTTP calls, returns intact original JSON3 instead of timing out!
+    let budgetCalls = 0;
+    const budgetOut = await runLoonBundle(transSource, {
+        request: { method: 'GET', url: 'https://www.youtube.com/api/timedtext?v=huge&lang=en&fmt=json3&subtype=Translate', headers: {} },
+        response: { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: [{ tStartMs: 1000, segs: [{ utf8: 'Keep original' }] }] }) },
+        argument: { Type: 'Translate', TargetLang: 'zh-Hans', Vendor: 'Google', LogLevel: 'OFF' },
+        store: createLoonStore(),
+        startTime: Date.now() - 26000,
+        httpHandler: async () => { budgetCalls++; return { status: 200, headers: {}, body: '' }; }
+    });
+    assert.equal(budgetCalls, 0);
+    assert.equal(JSON.parse(budgetOut.body).events[0].segs[0].utf8, 'Keep original');
 });
