@@ -36,6 +36,16 @@ https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/plugins/Rain_Fore
 
 添加后启用插件和 MITM，在插件详情打开页面。支持城市搜索、手动坐标和点击后定位，默认北京。地图采用天气模式预报，与分钟级雷达外推不同。安装、数据含义和可选的彩云接口诊断见[降雨预报说明](docs/RAIN_FORECAST.md)。
 
+## YouTube 双语字幕·合成修复版
+
+基于 DualSubs YouTube `v1.6.1` 同步访客 Cookie 注入，修复 `Official` 双语合成模式下内部子请求残留 `subtype` 与 `AutoCC` 重入死锁、空响应 `JSON.parse("")` 崩溃及响应脚本漏传参数问题，并内置 YouTube QUIC 回退规则。
+
+```text
+https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/plugins/YouTube_DualSubs.lpx
+```
+
+与 YouTube 去广告插件共用时，请将去广告插件置于本插件上方并将去广告插件自带字幕翻译设为 `off`，同时停用旧版双语字幕插件。修复细节与参数说明见[YouTube 双语字幕修复说明](docs/YOUTUBE_DUALSUBS.md)。
+
 ## 其他文件
 
 - `config/Loon_Enhanced.example.lcf`：配置示例。复制为本地文件后填写自己的订阅，并在 Loon 内生成证书；不要将填写后的文件上传到仓库。
