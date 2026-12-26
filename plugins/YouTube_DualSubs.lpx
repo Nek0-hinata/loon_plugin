@@ -1,7 +1,7 @@
 #!name=YouTube双语字幕·合成修复版
-#!desc=基于DualSubs YouTube v1.6.1同步访客Cookie注入，修复Official双语合成子请求残留subtype与AutoCC重入超时、空响应解析崩溃及响应参数漏传问题，内置YouTube QUIC回退规则。与YouTube去广告插件共用时请置于去广告插件下方，并将去广告插件字幕翻译设为off。
+#!desc=基于DualSubs YouTube v1.6.1修复：1) 默认优先Translate模式避免共享节点触发YouTube tlang接口429限流，且Official模式支持429自动降级拉取原文并走Google翻译自愈；2) 修复Official双语合成subtype残留与AutoCC重入死锁；3) 修复audioTrack.defaultCaptionTrackIndex缺失与get_watch多节点解析导致不自动开字幕；4) 修复全量Map缓存与空包崩溃并内置YouTube QUIC回退。与YouTube去广告插件共用时请置于去广告插件下方并将去广告插件字幕翻译设为off。
 #!openUrl=https://dualsubs.github.io/preferences/
-#!author=VirgilClyne[https://github.com/VirgilClyne]; Official双语合成修复=Nek0-hinata
+#!author=VirgilClyne[https://github.com/VirgilClyne]; 合成与429自愈修复=Nek0-hinata
 #!homepage=https://github.com/Nek0-hinata/loon_plugin/blob/main/docs/YOUTUBE_DUALSUBS.md
 #!icon=https://raw.githubusercontent.com/DualSubs/YouTube/main/src/assets/icon_rounded.png
 #!system=iOS,iPadOS,macOS
@@ -10,9 +10,9 @@
 #!date=2026-12-26
 
 [Argument]
-Type = select,"Official","Translate",tag=[字幕] 启用类型,desc=Official使用YouTube官方机翻合成双语；Translate使用外部翻译服务商直译合成双语。
+Type = select,"Translate","Official",tag=[字幕] 启用类型,desc=推荐Translate（拉取原文字幕后由翻译API合成双语，彻底规避共享节点tlang 429限流）；Official使用YouTube官方机翻且在429时自动降级自愈。
 Types = input,"Translate",tag=[歌词] 启用类型,desc=YouTube Music歌词翻译启用类型。
-AutoCC = switch,true,tag=[字幕] 自动显示,desc=开启后自动开启字幕并使用缓存或偏好中的目标翻译语言。
+AutoCC = switch,true,tag=[字幕] 自动显示,desc=开启后自动为音轨设置默认字幕并自动开启字幕显示。
 Position = select,"Forward","Reverse",tag=[字幕] 源语言位置,desc=Forward原文在上译文在下；Reverse译文在上原文在下。
 Vendor = select,"Google","Microsoft",tag=[翻译器] 服务商API,desc=Translate模式与歌词翻译所使用的翻译服务商。
 ShowOnly = switch,false,tag=[字幕] 仅显示译文,desc=默认关闭以显示双语对照；开启后仅显示翻译后的单语字幕。
@@ -27,23 +27,23 @@ response if ${url} ~= /^https:\/\/dualsubs\.github\.io\/api\/YouTube(?:\?.*)?$/i
 ^https?:\/\/([\w-]+)\.googlevideo\.com\/initplayback(\?.*oad=.+)$ reject-img
 
 [Script]
-http-request ^https:\/\/dualsubs\.github\.io\/api\/(?:get|set|delete)(?:\?.*)?$ requires-body=true, timeout=15, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/preference_panes.api.js, tag=PreferencePanes.API
+request if ${url} ~= /^https:\/\/dualsubs\.github\.io\/api\/(?:get|set|delete)(?:\?.*)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/preference_panes.api.js") with tag="PreferencePanes.API", requires_body=true, timeout=15
 
 # YouTube Player & TimedText
-http-request ^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.+)?$ requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTube播放器请求(JSON), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.+)?$ requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js, tag=YouTube播放器响应(JSON), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-request ^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/player(\?.+)?$ requires-body=true, binary-body-mode=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTube播放器请求(Proto), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/player(\?.+)?$ requires-body=true, binary-body-mode=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js, tag=YouTube播放器响应(Proto), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/get_watch(\?.+)?$ requires-body=true, binary-body-mode=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js, tag=YouTube.GetWatch响应(Proto), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-request ^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext(\?.+)?$ timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTube定时文本请求, argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext\?(.*)subtype=(Official|External) requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/composite.response.bundle.js, tag=YouTube双语合成响应, argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext\?(.*)subtype=Translate requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js, tag=YouTube翻译文本响应, argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
+request if ${url} ~= /^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube播放器请求(JSON)", requires_body=true, timeout=20
+response if ${url} ~= /^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube播放器响应(JSON)", requires_body=true, timeout=20
+request if ${url} ~= /^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/player(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube播放器请求(Proto)", requires_body=true, binary_body_mode=true, timeout=20
+response if ${url} ~= /^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/player(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube播放器响应(Proto)", requires_body=true, binary_body_mode=true, timeout=20
+response if ${url} ~= /^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/get_watch(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube.GetWatch响应(Proto)", requires_body=true, binary_body_mode=true, timeout=20
+request if ${url} ~= /^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube定时文本请求", timeout=20
+response if ${url} ~= /^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext\?(.*)subtype=(Official|External)/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/composite.response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube双语合成响应", requires_body=true, timeout=20
+response if ${url} ~= /^https?:\/\/(www|m|tv)\.youtube\.com\/api\/timedtext\?(.*)subtype=Translate/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTube翻译文本响应", requires_body=true, timeout=20
 
 # YouTube Music Lyrics
-http-request ^https?:\/\/music\.youtube\.com\/youtubei\/v1\/browse(\?.+)?$ requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTubeMusic浏览请求(JSON), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-request ^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/browse(\?.+)?$ requires-body=true, binary-body-mode=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTubeMusic浏览请求(Proto), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/music\.youtube\.com\/youtubei\/v1\/browse\?(.*)subtype=Translate requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js, tag=YouTubeMusic歌词响应(JSON), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
-http-response ^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/browse\?(.*)subtype=Translate requires-body=true, binary-body-mode=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js, tag=YouTubeMusic歌词响应(Proto), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]
+request if ${url} ~= /^https?:\/\/music\.youtube\.com\/youtubei\/v1\/browse(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTubeMusic浏览请求(JSON)", requires_body=true, timeout=20
+request if ${url} ~= /^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/browse(\?.+)?$/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTubeMusic浏览请求(Proto)", requires_body=true, binary_body_mode=true, timeout=20
+response if ${url} ~= /^https?:\/\/music\.youtube\.com\/youtubei\/v1\/browse\?(.*)subtype=Translate/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTubeMusic歌词响应(JSON)", requires_body=true, timeout=20
+response if ${url} ~= /^https?:\/\/youtubei\.googleapis\.com\/youtubei\/v1\/browse\?(.*)subtype=Translate/i then script("https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/translate.response.bundle.js", {${Type}, ${Types}, ${AutoCC}, ${Position}, ${Vendor}, ${ShowOnly}, ${Storage}, ${LogLevel}}) with tag="YouTubeMusic歌词响应(Proto)", requires_body=true, binary_body_mode=true, timeout=20
 
 [Mitm]
 hostname = dualsubs.github.io, www.youtube.com, m.youtube.com, tv.youtube.com, music.youtube.com, youtubei.googleapis.com, -redirector*.googlevideo.com, *.googlevideo.com
