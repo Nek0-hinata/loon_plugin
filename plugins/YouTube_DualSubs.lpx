@@ -3,7 +3,7 @@
 #!openUrl=https://dualsubs.github.io/preferences/
 #!author=VirgilClyne[https://github.com/VirgilClyne]; Official双语合成修复=Nek0-hinata
 #!homepage=https://github.com/Nek0-hinata/loon_plugin/blob/main/docs/YOUTUBE_DUALSUBS.md
-#!icon=https://github.com/DualSubs/YouTube/raw/main/src/assets/icon_rounded.png
+#!icon=https://raw.githubusercontent.com/DualSubs/YouTube/main/src/assets/icon_rounded.png
 #!system=iOS,iPadOS,macOS
 #!loon_version=3.5.0
 #!tag=字幕翻译,双语字幕,YouTube
@@ -23,11 +23,11 @@ LogLevel = select,"WARN","OFF","ERROR","INFO","DEBUG",tag=[调试] 日志等级,
 AND,((PROTOCOL,QUIC),(OR,((DOMAIN-KEYWORD,youtube),(DOMAIN-SUFFIX,googlevideo.com)))),REJECT
 
 [Rewrite]
-response if ${url} ~= /^https:\/\/dualsubs\.github\.io\/api\/YouTube(?:\?.*)?$/i then response.body.mock_file("json", "https://github.com/DualSubs/YouTube/releases/download/v1.6.1/DualSubs.YouTube.PreferencePanes.json", 200) | response.header.add(["X-PreferencePanes-Version", "Cache-Control"], ["1.6.1", "no-store"])
+response if ${url} ~= /^https:\/\/dualsubs\.github\.io\/api\/YouTube(?:\?.*)?$/i then response.body.mock_file("json", "https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/preference_panes.json", 200) | response.header.add(["X-PreferencePanes-Version", "Cache-Control"], ["1.6.1", "no-store"])
 ^https?:\/\/([\w-]+)\.googlevideo\.com\/initplayback(\?.*oad=.+)$ reject-img
 
 [Script]
-http-request ^https:\/\/dualsubs\.github\.io\/api\/(?:get|set|delete)(?:\?.*)?$ requires-body=true, timeout=15, script-path=https://github.com/NSNanoCat/PreferencePanes/releases/latest/download/api.js, tag=PreferencePanes.API
+http-request ^https:\/\/dualsubs\.github\.io\/api\/(?:get|set|delete)(?:\?.*)?$ requires-body=true, timeout=15, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/preference_panes.api.js, tag=PreferencePanes.API
 
 # YouTube Player & TimedText
 http-request ^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.+)?$ requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/Nek0-hinata/loon_plugin/main/scripts/youtube_dualsubs/request.bundle.js, tag=YouTube播放器请求(JSON), argument=[{Type},{Types},{AutoCC},{Position},{Vendor},{ShowOnly},{Storage},{LogLevel}]

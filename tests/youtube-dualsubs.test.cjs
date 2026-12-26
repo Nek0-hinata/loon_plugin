@@ -94,8 +94,9 @@ function runLoonBundle(source, { request, response, argument, store, httpHandler
     });
 }
 
-test('YouTube_DualSubs.lpx declares bilingual default, QUIC fallback, and arguments on every YouTube script', () => {
+test('YouTube_DualSubs.lpx declares bilingual default, QUIC fallback, direct 200 raw URLs, and arguments on every YouTube script', () => {
     assert.match(pluginText, /^ShowOnly\s*=\s*switch,false\b/m);
+    assert.doesNotMatch(pluginText, /https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:releases|raw)\//);
     assert.match(
         pluginText,
         /^AND,\(\(PROTOCOL,QUIC\),\(OR,\(\(DOMAIN-KEYWORD,youtube\),\(DOMAIN-SUFFIX,googlevideo\.com\)\)\)\),REJECT$/m
@@ -103,7 +104,7 @@ test('YouTube_DualSubs.lpx declares bilingual default, QUIC fallback, and argume
     const scriptLines = pluginText
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .filter((l) => /^http-(?:request|response)\s+/.test(l) && l.includes('youtube'));
+        .filter((l) => /^http-(?:request|response)\s+/.test(l) && !l.includes('PreferencePanes.API'));
     assert.equal(scriptLines.length, 12);
     for (const line of scriptLines) {
         assert.match(line, /script-path=https:\/\/raw\.githubusercontent\.com\/Nek0-hinata\/loon_plugin\/main\/scripts\/youtube_dualsubs\/[a-z.]+\.js\b/);
